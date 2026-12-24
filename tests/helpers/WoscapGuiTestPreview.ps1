@@ -3,6 +3,8 @@
 # would start the follow-up run from there, and since Pester 6.3 a mocked command called from its
 # own mock body is the REAL command: the test would launch a real background update or remediation.
 
+$script:testPreview = $null   # the module runs in strict mode
+
 function script:Save-TestPreview {
     <# For the mock body: keeps the preview's outcome for Complete-TestPreview. #>
     param([scriptblock] $OnSettled, [scriptblock] $OnError, [object[]] $Results, $Outcome)
