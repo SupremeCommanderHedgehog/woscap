@@ -4,6 +4,10 @@ BeforeDiscovery {
 BeforeAll {
     Import-Module (Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'woscap.psd1') -Force
     Add-Type -AssemblyName System.Windows.Forms
+    InModuleScope woscap -Parameters @{ Helper = (Join-Path (Split-Path $PSScriptRoot -Parent) 'helpers/WoscapGuiTestPreview.ps1') } {
+        param($Helper)
+        . $Helper
+    }
 }
 AfterAll { Remove-Module woscap -Force -ErrorAction SilentlyContinue }
 
@@ -90,10 +94,10 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             Mock Show-WoscapGuiRemediationDialog { @('R-2') }
             Mock Show-WoscapGuiRemediationReport { 'Close' }
             Mock Invoke-WoscapGuiScan {
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
                 else { $script:applyParams = $ScanParameters; & $OnComplete -Results $script:applied }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             @($script:applyParams['Result'] | ForEach-Object StigId) | Should -Be @('R-2')
             $script:applyParams['Force'] | Should -BeTrue
             $script:applyParams.ContainsKey('WhatIf') | Should -BeFalse
@@ -113,9 +117,9 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             $script:calls = 0
             Mock Invoke-WoscapGuiScan {
                 $script:calls++
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:calls | Should -Be 1 -Because 'only the preview may run'
             Should -Not -Invoke Show-WoscapGuiRemediationReport
             $script:form.Tag['Run'].Enabled | Should -BeTrue
@@ -147,9 +151,9 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             Mock Show-WoscapGuiRemediationDialog { $script:dialogSummary = $Summary }
             Mock Invoke-WoscapGuiScan {
                 $script:previewParams = $ScanParameters
-                & $OnSettled -Results $script:plan -Outcome $script:none
+                Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             @($script:previewParams['Result'] | ForEach-Object StigId) | Should -Be @('R-1')
             $script:dialogSummary | Should -Match '1 finding\(s\) with an Override exception skipped'
         }
@@ -178,10 +182,10 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             Mock Show-WoscapGuiRemediationReport { 'Rescan' }
             Mock Invoke-WoscapGuiRun { }
             Mock Invoke-WoscapGuiScan {
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
                 else { & $OnComplete -Results $script:applied }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Invoke-WoscapGuiRun -Times 1 -Exactly
         }
     }
@@ -196,7 +200,7 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             # Stand-in for a started scan: Run goes busy.
             Mock Invoke-WoscapGuiRun { Set-WoscapGuiActionEnabled -Tag $Tag -Action Run -Enabled $false; $Tag['Status'].Text = 'Scanning...'; $true }
             Mock Invoke-WoscapGuiScan {
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
                 else {
                     # Runner order: OnComplete first, then the classified outcome.
                     & $OnComplete -Results $script:applied
@@ -204,7 +208,7 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
                     & $OnError -Message 'late'
                 }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:form.Tag['Run'].Enabled | Should -BeFalse
             $script:form.Tag['Status'].Text | Should -Be 'Scanning...'
         }
@@ -219,13 +223,13 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             $script:shown = @()
             Mock Show-WoscapGuiMessage { $script:shown += $Text }
             Mock Invoke-WoscapGuiScan {
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
                 else {
                     # Mirrors the runner's tick catch: a throwing OnComplete is routed to OnError.
                     try { & $OnComplete -Results $script:applied } catch { & $OnError -Message $_.Exception.Message }
                 }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:shown.Count | Should -Be 1
             $script:shown[0] | Should -Not -Match 'Remediation failed'
             $script:shown[0] | Should -Match 'already applied'
@@ -244,10 +248,10 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             $script:shown = @()
             Mock Show-WoscapGuiMessage { $script:shown += $Text }
             Mock Invoke-WoscapGuiScan {
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
                 else { & $OnComplete -Results $script:applied }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:shown.Count | Should -Be 1
             $script:shown[0] | Should -Match 'already applied'
             $script:shown[0] | Should -Not -Match 'Remediation failed|Could not start'
@@ -264,10 +268,10 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             $script:shown = @()
             Mock Show-WoscapGuiMessage { $script:shown += $Text }
             Mock Invoke-WoscapGuiScan {
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
                 else { & $OnComplete -Results @(); & $OnError -Message 'access denied' }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:shown[-1] | Should -Match 'Remediation failed: access denied'
         }
     }
@@ -279,10 +283,10 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             Mock Show-WoscapGuiRemediationDialog { @('R-4', 'R-3', 'R-1') }
             Mock Show-WoscapGuiRemediationReport { 'Close' }
             Mock Invoke-WoscapGuiScan {
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
                 else { $script:applyParams = $ScanParameters; & $OnComplete -Results $script:applied }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             @($script:applyParams['Result'] | ForEach-Object StigId) | Should -Be @('R-1')
         }
     }
@@ -298,10 +302,10 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             }
             Mock Show-WoscapGuiRemediationReport { 'Close' }
             Mock Invoke-WoscapGuiScan {
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
                 else { $script:applyParams = $ScanParameters; & $OnComplete -Results $script:applied }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             @($script:applyParams['Result'] | ForEach-Object StigId) | Should -Be @('R-1', 'R-2')
             @($script:applyParams['Result'])[0] | Should -Be $script:local1
         }
@@ -317,9 +321,9 @@ Describe 'Invoke-WoscapGuiRemediate' -Skip:(-not $script:IsSta) {
             $script:calls = 0
             Mock Invoke-WoscapGuiScan {
                 $script:calls++
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:plan -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $script:none }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:calls | Should -Be 1 -Because 'only the preview may run'
             Should -Not -Invoke Show-WoscapGuiRemediationReport
             $script:form.Tag['Run'].Enabled           | Should -BeTrue
@@ -545,7 +549,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
                         $outcome = [pscustomobject]@{ Kind = 'Error'; Message = $script:previewError; Count = 1 }
                         & $OnError -Message $script:previewError
                     }
-                    & $OnSettled -Results $script:plan -Outcome $outcome
+                    Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:plan -Outcome $outcome
                 } else {
                     try { & $OnComplete -Results $script:applyResults } catch { & $OnError -Message $_.Exception.Message; return }
                     if ($script:applyOutcome -eq 'Warning') { & $OnWarning -Message 'apply-w' -Count 1 }
@@ -557,7 +561,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
 
     It 'tells the operator the grid predates the fixes when the report is closed without re-scan' {
         InModuleScope woscap {
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:form.Tag['Status'].Text | Should -Match 're-scan'
         }
     }
@@ -565,7 +569,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
     It 'keeps the re-scan notice when a late apply warning arrives' {
         InModuleScope woscap {
             $script:applyOutcome = 'Warning'
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:form.Tag['Status'].Text | Should -Match '1 warning'
             $script:form.Tag['Status'].Text | Should -Match 're-scan'
         }
@@ -576,7 +580,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
             Mock Show-WoscapGuiRemediationReport { 'Rescan' }
             $script:applyOutcome = 'Warning'
             $script:form.Tag['Xccdf'].Text = ''   # real Run refuses to start without an XCCDF
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:shown | Should -Contain 'Select a valid XCCDF (.xml) file before running.'
             $script:form.Tag['Status'].Text | Should -Match 'Remediation done \(1 warning'
             $script:form.Tag['StatusTip'].GetToolTip($script:form.Tag['Status']) | Should -Match 'apply-w'
@@ -588,7 +592,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
         InModuleScope woscap {
             $script:applyResults = $script:failed
             Mock Show-WoscapGuiRemediationReport { throw 'report broke' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:shown.Count | Should -Be 1
             $script:shown[0] | Should -Not -Match 'already applied'
             $script:shown[0] | Should -Match 'report broke'
@@ -600,7 +604,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
         InModuleScope woscap {
             Mock Show-WoscapGuiRemediationDialog { }
             $script:previewWarning = 'preview-w'
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:form.Tag['Status'].Text | Should -Match 'cancelled'
             $script:form.Tag['Status'].Text | Should -Match 'Preview: 2 warning'
             $script:form.Tag['StatusTip'].GetToolTip($script:form.Tag['Status']) | Should -Match 'preview-w'
@@ -612,7 +616,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
             $script:previewWarning = 'preview-w'
             $script:dialogSummary = $null
             Mock Show-WoscapGuiRemediationDialog { $script:dialogSummary = $Summary }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Show-WoscapGuiRemediationDialog -Times 1 -Exactly
             $script:dialogSummary | Should -Match '2 warning'
             $script:dialogSummary | Should -Match 'preview-w'
@@ -622,7 +626,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
     It 'never shows the confirmation dialog when the preview errored' {
         InModuleScope woscap {
             $script:previewError = 'pack broke'
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             Should -Not -Invoke Show-WoscapGuiRemediationDialog
             Should -Invoke Invoke-WoscapGuiScan -Times 1 -Exactly -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
             $script:shown | Should -Contain 'Remediation failed: pack broke'
@@ -634,7 +638,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
         InModuleScope woscap {
             $script:previewWarning = 'preview-w'
             $script:applyOutcome = 'Warning'
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:form.Tag['Status'].Text | Should -Match 'Preview: 2 warning'
             $tip = $script:form.Tag['StatusTip'].GetToolTip($script:form.Tag['Status'])
             $tip | Should -Match 'preview-w'
@@ -653,7 +657,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
             Mock Show-WoscapGuiRemediationReport { 'Rescan' }
             $script:rescanWith = $null
             Mock Invoke-WoscapGuiRun { $script:rescanWith = @{ B = [string]$Tag['Benchmark'].SelectedItem; C = [string]$Tag['ContentPath'].Text }; $true }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:rescanWith.B | Should -Be 'Edge'
             $script:rescanWith.C | Should -Be $TestDrive
         }
@@ -661,7 +665,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
 
     It 'keeps Remediate disabled after a fix was applied, until a new scan completes' {
         InModuleScope woscap {
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:form.Tag['Run'].Enabled           | Should -BeTrue
             $script:form.Tag['Remediate'].Enabled     | Should -BeFalse
             $script:form.Tag['MenuRemediate'].Enabled | Should -BeFalse
@@ -681,7 +685,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
     It 're-enables Remediate when no fix reached State Applied' {
         InModuleScope woscap {
             $script:applyResults = $script:failed
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             $script:form.Tag['Remediate'].Enabled | Should -BeTrue
         }
     }
@@ -693,7 +697,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
                 [pscustomobject]@{ StigId = 'R-2'; StigIds = @('R-2'); Title = 'r2'; Action = 'a2'; State = 'Planned'; Detail = '' }
                 $script:plan[1]
             )
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             @($script:reported | ForEach-Object StigId) | Should -Be @('R-1', 'R-2', 'M-1')
             $skipped = @($script:reported | Where-Object StigId -eq 'R-2')[0]
             $skipped.State  | Should -Be 'Skipped'
@@ -705,7 +709,7 @@ Describe 'Invoke-WoscapGuiRemediate outcomes' -Skip:(-not $script:IsSta) {
 
     It 'includes the preview Manual items in the post-apply report' {
         InModuleScope woscap {
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             @($script:reported | ForEach-Object StigId) | Should -Be @('R-1', 'M-1')
             $report = New-WoscapGuiRemediationReport -Result @($script:reported)
             try { $report.Tag['Summary'].Text | Should -Match 'Manual: 1' } finally { $report.Dispose() }
@@ -746,7 +750,7 @@ Describe 'Invoke-WoscapGuiRemediate with a multi-write fix' -Skip:(-not $script:
             # Run the real remediation in-process (every write above is mocked) instead of a runspace.
             Mock Invoke-WoscapGuiScan {
                 $r = @(Invoke-WoscapRemediation @ScanParameters)
-                if ($OnSettled) { & $OnSettled -Results $r -Outcome ([pscustomobject]@{ Kind = 'None'; Message = ''; Count = 0 }) }
+                if ($OnSettled) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $r -Outcome ([pscustomobject]@{ Kind = 'None'; Message = ''; Count = 0 }) }
                 else { & $OnComplete -Results $r }
             } -ParameterFilter { $Command -eq 'Invoke-WoscapRemediation' }
             $script:rows = $null
@@ -764,7 +768,7 @@ Describe 'Invoke-WoscapGuiRemediate with a multi-write fix' -Skip:(-not $script:
                     Get-WoscapGuiRemediationSelection -Tag $d.Tag
                 } finally { $d.Dispose() }
             }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             @($script:rows | Sort-Object) | Should -Be @(
                 'C-1|Set HKLM:\SOFTWARE\A\One = 1 (dword); Set HKLM:\SOFTWARE\B\Two = 2 (dword)'
                 'R-1|Set HKLM:\SOFTWARE\S\N = 1 (dword)')
@@ -779,7 +783,7 @@ Describe 'Invoke-WoscapGuiRemediate with a multi-write fix' -Skip:(-not $script:
                 $d = New-WoscapGuiRemediationDialog -Plan $Plan -Summary $Summary -Elevated $Elevated
                 try { Get-WoscapGuiRemediationSelection -Tag $d.Tag } finally { $d.Dispose() }
             }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Set-WoscapRegValue -Exactly 3
             Should -Invoke Set-WoscapRegValue -Exactly 1 -ParameterFilter { $Path -eq 'HKLM:\SOFTWARE\A' }
             Should -Invoke Set-WoscapRegValue -Exactly 1 -ParameterFilter { $Path -eq 'HKLM:\SOFTWARE\B' }
@@ -791,7 +795,7 @@ Describe 'Invoke-WoscapGuiRemediate with a multi-write fix' -Skip:(-not $script:
             Mock Set-WoscapRegValue { if ($Path -eq 'HKLM:\SOFTWARE\B') { throw 'access denied' } }
             Mock Show-WoscapGuiRemediationDialog { @('C-1') }
             Mock Show-WoscapGuiRemediationReport { $script:reportRows = @($Result); 'Close' }
-            Invoke-WoscapGuiRemediate -Tag $script:form.Tag
+            Invoke-WoscapGuiRemediate -Tag $script:form.Tag; Complete-TestPreview
             @($script:reportRows | Where-Object StigId -eq 'C-1').State | Should -Be 'PartiallyApplied'
             $script:form.Tag['ResultsStale'] | Should -BeTrue -Because 'a partial fix changed the host'
         }

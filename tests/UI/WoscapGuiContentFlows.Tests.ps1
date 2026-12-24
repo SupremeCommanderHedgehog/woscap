@@ -4,6 +4,10 @@ BeforeDiscovery {
 BeforeAll {
     Import-Module (Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'woscap.psd1') -Force
     Add-Type -AssemblyName System.Windows.Forms
+    InModuleScope woscap -Parameters @{ Helper = (Join-Path (Split-Path $PSScriptRoot -Parent) 'helpers/WoscapGuiTestPreview.ps1') } {
+        param($Helper)
+        . $Helper
+    }
 
     # Same layout as tests/UI/New-WoscapGuiContentTab.Tests.ps1: <root>\<bench>\<rev>\*_Manual-xccdf.xml + sidecar.
     function Add-TestRevision([string] $Root, [string] $Bench, [string] $Rev, [string] $Hash, [string] $Title) {
@@ -323,7 +327,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
             # Records each run; answers the -WhatIf preview and the real run with the rows above.
             Mock Invoke-WoscapGuiScan {
                 $script:runs.Add(@{ Command = $Command; Params = $ScanParameters.Clone() })
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:preview -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:preview -Outcome $script:none }
                 else { & $OnSettled -Results $script:applied -Outcome $script:none }
             }
             Mock Show-WoscapGuiUpdateDialog { @{ Url = ''; AllowScrape = $false } }
@@ -335,7 +339,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
     It 'does nothing when the Update dialog is cancelled' {
         InModuleScope woscap {
             Mock Show-WoscapGuiUpdateDialog { $null }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Invoke-WoscapGuiScan -Times 0 -Exactly
             Assert-TestIdle $script:form.Tag
         }
@@ -345,7 +349,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
         InModuleScope woscap {
             Mock Show-WoscapGuiUpdateDialog { @{ Url = 'https://ignored.invalid/x.zip'; AllowScrape = $false } }
             Mock Show-WoscapGuiUpdateConfirmDialog { $false }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Show-WoscapGuiUpdateDialog -Times 1 -Exactly -ParameterFilter { $Benchmark -eq '' }
             $script:runs[0].Params.ContainsKey('Benchmark') | Should -BeFalse
             $script:runs[0].Params.ContainsKey('Url') | Should -BeFalse -Because '-Url is only valid with a single benchmark'
@@ -360,7 +364,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
             Mock Show-WoscapGuiUpdateDialog { @{ Url = 'https://example.invalid/e.zip'; AllowScrape = $true } }
             Mock Show-WoscapGuiUpdateConfirmDialog { $false }
             Mock Resolve-WoscapGuiDisaTerms { @{ Proceed = $true; AcceptSwitch = $true; Remember = $false } }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Show-WoscapGuiUpdateDialog -Times 1 -Exactly -ParameterFilter { $Benchmark -eq 'Edge' }
             $script:runs.Count | Should -Be 1
             $script:runs[0].Command | Should -Be 'Update-WoscapBenchmark'
@@ -376,7 +380,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
     It 'confirms exactly the preview rows and never starts the real run when declined' {
         InModuleScope woscap {
             Mock Show-WoscapGuiUpdateConfirmDialog { $false }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Show-WoscapGuiUpdateConfirmDialog -Times 1 -Exactly -ParameterFilter {
                 (@($Rows | ForEach-Object Benchmark) -join ',') -eq 'Edge,Windows11' }
             $script:runs.Count | Should -Be 1 -Because 'only the preview may run'
@@ -390,7 +394,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
     It 'says Nothing to update and runs nothing more when the preview is empty' {
         InModuleScope woscap {
             $script:preview = @()
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             $script:runs.Count | Should -Be 1
             Should -Invoke Show-WoscapGuiUpdateConfirmDialog -Times 0 -Exactly
             $script:form.Tag['ContentStatus'].Text | Should -Match 'Nothing to update'
@@ -401,7 +405,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
     It 'never starts the real run when the DISA terms are declined after confirming' {
         InModuleScope woscap {
             Mock Resolve-WoscapGuiDisaTerms { @{ Proceed = $false; AcceptSwitch = $false; Remember = $true } }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             $script:runs.Count | Should -Be 1
             Should -Invoke Write-WoscapDisaTermsMarker -Times 0 -Exactly
             Assert-TestIdle $script:form.Tag
@@ -417,13 +421,13 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
             $script:busyAtReal = $null
             Mock Invoke-WoscapGuiScan {
                 $script:runs.Add(@{ Command = $Command; Params = $ScanParameters.Clone() })
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:preview -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:preview -Outcome $script:none }
                 else {
                     $script:busyAtReal = Get-TestBusyState $script:form.Tag
                     & $OnSettled -Results $script:applied -Outcome $script:none
                 }
             }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             $script:runs.Count | Should -Be 2
             $real = $script:runs[1].Params
             $script:runs[1].Command | Should -Be 'Update-WoscapBenchmark'
@@ -445,7 +449,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
 
     It 'omits AcceptDisaTerms on the real run when the marker already exists' {
         InModuleScope woscap {
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             $script:runs.Count | Should -Be 2
             $script:runs[1].Params.ContainsKey('AcceptDisaTerms') | Should -BeFalse
             $script:runs[1].Params['Confirm'] | Should -BeFalse
@@ -457,7 +461,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
         InModuleScope woscap {
             Mock Resolve-WoscapGuiDisaTerms { @{ Proceed = $true; AcceptSwitch = $true; Remember = $true } }
             $script:applied = @([pscustomobject]@{ Benchmark = 'Edge'; Status = 'Failed'; FromRevision = 'V2R1'; ToRevision = ''; Reason = 'offline' })
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Write-WoscapDisaTermsMarker -Times 0 -Exactly
             Should -Invoke Show-WoscapGuiUpdateReport -Times 1 -Exactly
             Assert-TestIdle $script:form.Tag
@@ -469,10 +473,10 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
             Mock Resolve-WoscapGuiDisaTerms { @{ Proceed = $true; AcceptSwitch = $true; Remember = $true } }
             Mock Invoke-WoscapGuiScan {
                 $script:runs.Add(@{ Command = $Command; Params = $ScanParameters.Clone() })
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:preview -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:preview -Outcome $script:none }
                 else { & $OnError -Message 'boom'; & $OnSettled -Results @() -Outcome $script:failed }
             }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Write-WoscapDisaTermsMarker -Times 0 -Exactly
             Should -Invoke Show-WoscapGuiMessage -Times 1 -Exactly -ParameterFilter { $Text -match 'boom' }
             Should -Invoke Show-WoscapGuiUpdateReport -Times 0 -Exactly
@@ -482,8 +486,8 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
 
     It 'restores the UI when the preview errors' {
         InModuleScope woscap {
-            Mock Invoke-WoscapGuiScan { & $OnError -Message 'boom'; & $OnSettled -Results @() -Outcome $script:failed }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Mock Invoke-WoscapGuiScan { & $OnError -Message 'boom'; Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results @() -Outcome $script:failed }
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Show-WoscapGuiUpdateConfirmDialog -Times 0 -Exactly
             Should -Invoke Show-WoscapGuiMessage -Times 1 -Exactly
             Assert-TestIdle $script:form.Tag
@@ -493,7 +497,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
     It 'restores the UI when the preview cannot start' {
         InModuleScope woscap {
             Mock Invoke-WoscapGuiScan { throw 'runspace exploded' }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Show-WoscapGuiMessage -Times 1 -Exactly -ParameterFilter { $Text -match 'runspace exploded' }
             Assert-TestIdle $script:form.Tag
         }
@@ -503,10 +507,10 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
         InModuleScope woscap {
             Mock Resolve-WoscapGuiDisaTerms { @{ Proceed = $true; AcceptSwitch = $true; Remember = $true } }
             Mock Invoke-WoscapGuiScan {
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results $script:preview -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $script:preview -Outcome $script:none }
                 else { throw 'runspace exploded' }
             }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Show-WoscapGuiMessage -Times 1 -Exactly -ParameterFilter { $Text -match 'runspace exploded' }
             Should -Invoke Write-WoscapDisaTermsMarker -Times 0 -Exactly
             Assert-TestIdle $script:form.Tag
@@ -516,7 +520,7 @@ Describe 'Invoke-WoscapGuiContentUpdate' -Skip:(-not $script:IsSta) {
     It 'refuses to start while a scan or remediation is running' {
         InModuleScope woscap {
             $script:form.Tag['Busy'] = 'Remediation'
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             Should -Invoke Show-WoscapGuiUpdateDialog -Times 0 -Exactly
             Should -Invoke Invoke-WoscapGuiScan -Times 0 -Exactly
         }
@@ -741,7 +745,7 @@ Describe 'Shared busy state across scan, remediation and content jobs' -Skip:(-n
             Set-TestScanResults $t
             Update-WoscapGuiView -Tag $t
             Mock Invoke-WoscapGuiScan { }
-            Invoke-WoscapGuiRemediate -Tag $t
+            Invoke-WoscapGuiRemediate -Tag $t; Complete-TestPreview
             $t['Busy'] | Should -Be 'Remediation'
             $null = Select-TestRow $t 'Edge' 'V2R1'
             Invoke-WoscapGuiContentDownload -Tag $t
@@ -804,14 +808,14 @@ Describe 'Shared busy state across scan, remediation and content jobs' -Skip:(-n
                 if ($ScanParameters.ContainsKey('WhatIf')) {
                     if ($script:exitKind -eq 'preview-error') { & $OnError -Message 'broke'; return }
                     $plan = if ($script:exitKind -eq 'nothing') { @() } else { $script:plan }
-                    & $OnSettled -Results $plan -Outcome $script:none
+                    Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results $plan -Outcome $script:none
                 } elseif ($script:exitKind -eq 'apply-error') {
                     & $OnError -Message 'broke'
                 } else {
                     & $OnComplete -Results @([pscustomobject]@{ StigId = 'R-1'; StigIds = @('R-1'); Title = 'r1'; Action = 'a1'; State = 'Applied'; After = 'NotAFinding'; Detail = '' })
                 }
             }
-            Invoke-WoscapGuiRemediate -Tag $t
+            Invoke-WoscapGuiRemediate -Tag $t; Complete-TestPreview
             $script:inFlight | Should -Be 'Remediation'
             $t['Busy'] | Should -BeNullOrEmpty
         }
@@ -889,13 +893,13 @@ Describe 'Content actions target the listed cache root' -Skip:(-not $script:IsSt
             Mock Show-WoscapGuiUpdateConfirmDialog { $true }
             Mock Invoke-WoscapGuiScan {
                 $row = [pscustomobject]@{ Benchmark = 'Edge'; Status = 'WhatIf'; FromRevision = 'V2R1'; ToRevision = ''; Reason = '' }
-                if ($ScanParameters.ContainsKey('WhatIf')) { & $OnSettled -Results @($row) -Outcome $script:none }
+                if ($ScanParameters.ContainsKey('WhatIf')) { Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results @($row) -Outcome $script:none }
                 else {
                     $script:form.Tag['ContentDestination'].Text = $script:other
                     & $OnSettled -Results @($row) -Outcome $script:none
                 }
             }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             $script:form.Tag['ContentGrid'].Rows.Count | Should -Be 3
         }
     }
@@ -943,13 +947,13 @@ Describe 'Follow-up failures after a successful content job' -Skip:(-not $script
             Mock Show-WoscapGuiUpdateReport { throw 'report broke' }
             Mock Invoke-WoscapGuiScan {
                 if ($ScanParameters.ContainsKey('WhatIf')) {
-                    & $OnSettled -Results @([pscustomobject]@{ Benchmark = 'Edge'; Status = 'WhatIf'; FromRevision = 'V2R1'; ToRevision = ''; Reason = '' }) -Outcome $script:none
+                    Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results @([pscustomobject]@{ Benchmark = 'Edge'; Status = 'WhatIf'; FromRevision = 'V2R1'; ToRevision = ''; Reason = '' }) -Outcome $script:none
                 } else {
                     try { & $OnSettled -Results @([pscustomobject]@{ Benchmark = 'Edge'; Status = 'Updated'; FromRevision = 'V2R1'; ToRevision = 'V2R2'; Reason = '' }) -Outcome $script:none }
                     catch { & $OnError -Message $_.Exception.Message }
                 }
             }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             $script:shown.Count | Should -Be 1
             $script:shown[0] | Should -Match 'completed, but a follow-up step failed: report broke'
             $script:shown[0] | Should -Not -Match 'Update failed'
@@ -993,9 +997,9 @@ Describe 'DISA terms dialog failure' -Skip:(-not $script:IsSta) {
             Mock Show-WoscapGuiUpdateConfirmDialog { $true }
             Mock Invoke-WoscapGuiScan {
                 $script:runs.Add(@{ Command = $Command; Params = $ScanParameters.Clone() })
-                & $OnSettled -Results @([pscustomobject]@{ Benchmark = 'Edge'; Status = 'WhatIf'; FromRevision = 'V2R1'; ToRevision = ''; Reason = '' }) -Outcome $script:none
+                Save-TestPreview -OnSettled $OnSettled -OnError $OnError -Results @([pscustomobject]@{ Benchmark = 'Edge'; Status = 'WhatIf'; FromRevision = 'V2R1'; ToRevision = ''; Reason = '' }) -Outcome $script:none
             }
-            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag
+            Invoke-WoscapGuiContentUpdate -Tag $script:form.Tag; Complete-TestPreview
             $script:runs.Count | Should -Be 1 -Because 'only the preview may run'
             Should -Invoke Write-WoscapDisaTermsMarker -Times 0 -Exactly
             Should -Invoke Show-WoscapGuiMessage -Times 1 -Exactly -ParameterFilter { $Text -match 'dialog broke' }
