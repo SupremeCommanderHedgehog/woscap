@@ -144,6 +144,7 @@ jobs:
   test:
     name: Pester (Windows PowerShell 5.1)
     runs-on: windows-latest
+    timeout-minutes: 30   # normally under 10; a modal dialog or hung test must not burn the 6h default
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
